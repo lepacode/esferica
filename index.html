@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>360 Studio Pro - Guía Dinámica Real</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --primary: #3b82f6;
+            --success: #22c55e;
+        }
+
+        body {
+            background: #000;
+            color: white;
+            font-family: system-ui, sans-serif;
+            overflow: hidden;
+            margin: 0;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        #camera-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        /* Retículo central del usuario */
+        .user-crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 50px;
+            height: 50px;
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 100;
+            pointer-events: none;
+        }
+
+        .user-crosshair::before,
+        .user-crosshair::after {
+            content: '';
+            position: absolute;
+            background: white;
+        }
+
+        .user-crosshair::before {
+            top: 50%;
+            left: -10px;
+            right: -10px;
+            height: 1px;
+        }
+
+        .user-crosshair::after {
+            left: 50%;
+            top: -10px;
+            bottom: -10px;
+            width: 1px;
+        }
+
+        /* El punto azul dinámico */
+        .guide-target {
+            position: absolute;
+            width: 80px;
+            height: 80px;
+            border: 5px solid var(--primary);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(59, 130, 246, 0.3);
+            display: none;
+            z-index: 90;
+            transition: border-color 0.2s, background 0.2s, transform 0.1s ease-out;
+            box-shadow: 0 0 30px rgba(59, 130, 246, 0.5);
+        }
+
+        .guide-target.aligned {
+            border-color: var(--success);
+            background: rgba(34, 197, 94, 0.5);
+            transform: translate(-50%, -50%) scale(1.2);
+        }
+
+        /* Indicador de dirección (cuando el punto está fuera de pantalla) */
+        #offscreen-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 0;
+            height: 0;
+            border-left: 15px solid transparent;
+            border-right: 15px solid transparent;
+            border-bottom: 25px solid var(--primary);
+            z-index: 95;
+            display: none;
+            filter: drop-shadow(0 0 10px var(--primary));
+        }
+
+        .ui-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 24px;
+            pointer-events: none;
+            z-index: 110;
+        }
+
+        .ui-overlay * {
+            pointer-events: auto;
+        }
+
+        .capture-btn {
+            width: 85px;
+            height: 85px;
+            background: white;
+            border-radius: 50%;
+            border: 6px solid rgba(255, 255, 255, 0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #permission-overlay {
+            position: fixed;
+            inset: 0;
+            background: #000;
+            z-index: 200;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 40px;
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="permission-overlay">
+        <h1 class="text-4xl font-black text-blue-500 mb-6 italic">360 PRO</h1>
+        <p class="text-gray-400 mb-10 text-lg leading-relaxed">Para guiarte dinámicamente, necesitamos sincronizar los
+            sensores de movimiento de tu móvil.</p>
+        <button id="start-btn"
+            class="bg-blue-600 hover:bg-blue-500 px-12 py-5 rounded-2xl font-black text-xl shadow-[0_0_40px_rgba(59,130,246,0.4)] active:scale-95 transition-all">
+            EMPEZAR CALIBRACIÓN
+        </button>
+    </div>
+
+    <div id="camera-container">
+        <video id="video" autoplay playsinline></video>
+        <div class="user-crosshair"></div>
+        <div id="target" class="guide-target"></div>
+        <div id="offscreen-indicator"></div>
+
+        <div class="ui-overlay">
+            <div class="flex justify-between items-start pt-8">
+                <div class="bg-black/80 backdrop-blur-xl p-5 rounded-3xl border border-white/10 shadow-2xl">
+                    <h2 class="text-blue-400 font-black text-xs uppercase tracking-widest" id="level-txt">MODO MANUAL
+                    </h2>
+                    <p class="text-[11px] text-white/70 mt-1" id="instr-txt">Saca la primera foto para activar la guía
+                    </p>
+                </div>
+                <div class="bg-black/80 backdrop-blur-xl px-6 py-4 rounded-3xl font-mono text-2xl text-white border border-white/10 shadow-2xl"
+                    id="counter">0 / 26</div>
+            </div>
+
+            <div class="flex justify-center pb-12">
+                <button id="capture" class="capture-btn">
+                    <div class="w-8 h-8 bg-red-600 rounded-full shadow-inner pulse"></div>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const captureBtn = document.getElementById('capture');
+        const target = document.getElementById('target');
+        const indicator = document.getElementById('offscreen-indicator');
+        const counterText = document.getElementById('counter');
+        const levelText = document.getElementById('level-txt');
+        const instrText = document.getElementById('instr-txt');
+        const startBtn = document.getElementById('start-btn');
+        const permissionOverlay = document.getElementById('permission-overlay');
+
+        let images = [];
+        let currentOri = { yaw: 0, pitch: 0 };
+        let targetOri = { yaw: 0, pitch: 0 };
+        let isActive = false;
+
+        // Sensibilidad de la guía
+        const PXPDEG = 20; // Píxeles por grado de movimiento
+
+        startBtn.onclick = async () => {
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                const res = await DeviceOrientationEvent.requestPermission();
+                if (res !== 'granted') return alert("Permiso de movimiento requerido.");
+            }
+
+            window.addEventListener('deviceorientation', (e) => {
+                // Normalizar orientación: alpha es yaw (0-360), beta es pitch
+                currentOri.yaw = e.alpha;
+                currentOri.pitch = e.beta;
+                if (isActive) updateUI();
+            });
+
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'environment', width: { ideal: 1920 } }
+            });
+            video.srcObject = stream;
+            permissionOverlay.style.display = 'none';
+        };
+
+        function updateUI() {
+            // Diferencia angular relativa
+            let diffYaw = (targetOri.yaw - currentOri.yaw + 540) % 360 - 180;
+            let diffPitch = targetOri.pitch - currentOri.pitch;
+
+            const centerX = window.innerWidth / 2;
+            const centerY = window.innerHeight / 2;
+
+            const targetX = centerX + (diffYaw * PXPDEG);
+            const targetY = centerY + (diffPitch * PXPDEG);
+
+            // ¿Está el punto dentro de la pantalla?
+            const padding = 40;
+            const isInside = (
+                targetX > padding && targetX < window.innerWidth - padding &&
+                targetY > padding && targetY < window.innerHeight - padding
+            );
+
+            if (isInside) {
+                target.style.display = 'flex';
+                target.style.left = `${targetX}px`;
+                target.style.top = `${targetY}px`;
+                indicator.style.display = 'none';
+
+                // Alineación perfecta
+                if (Math.abs(diffYaw) < 3 && Math.abs(diffPitch) < 3) {
+                    target.classList.add('aligned');
+                    instrText.innerText = "¡Mantenlo ahí y dispara!";
+                } else {
+                    target.classList.remove('aligned');
+                    instrText.innerText = "Alinea el círculo azul con el centro";
+                }
+            } else {
+                // Mostrar flecha indicadora hacia el punto fuera de pantalla
+                target.style.display = 'none';
+                indicator.style.display = 'block';
+                const angle = Math.atan2(targetY - centerY, targetX - centerX);
+                indicator.style.transform = `translate(-50%, -50%) rotate(${angle + Math.PI / 2}rad) translateY(-100px)`;
+                instrText.innerText = "Sigue la flecha azul";
+            }
+        }
+
+        captureBtn.onclick = () => {
+            if (images.length >= 26) return;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            images.push(canvas);
+
+            const count = images.length;
+            counterText.innerText = `${count} / 26`;
+
+            // Lógica de salto dinámico
+            isActive = true;
+
+            if (count < 12) {
+                // Mover 30 grados a la derecha (yaw)
+                targetOri.yaw = (currentOri.yaw - 30 + 360) % 360;
+                targetOri.pitch = currentOri.pitch;
+                levelText.innerText = "Nivel: Horizonte";
+            } else if (count === 12) {
+                // Al completar círculo, subir pitch
+                targetOri.yaw = currentOri.yaw;
+                targetOri.pitch = currentOri.pitch - 45;
+                levelText.innerText = "Nivel: Superior";
+            } else {
+                targetOri.yaw = (currentOri.yaw - 60 + 360) % 360;
+                targetOri.pitch = currentOri.pitch;
+            }
+
+            // Feedback flash
+            video.style.opacity = "0.4";
+            setTimeout(() => video.style.opacity = "1", 100);
+            updateUI();
+        };
+    </script>
+</body>
+
+</html>
